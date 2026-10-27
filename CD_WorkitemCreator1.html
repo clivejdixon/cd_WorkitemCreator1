@@ -202,7 +202,14 @@
         </div>
 
         <div class="card">
-          <h2>CSV preview</h2>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <h2 style="margin:0">CSV preview</h2>
+            <div class="button-row">
+              <button id="selectAllRowsBtn" class="btn btn-secondary" type="button">Select all</button>
+              <button id="clearAllRowsBtn" class="btn btn-ghost" type="button">Clear all</button>
+            </div>
+          </div>
+          <p class="tiny" id="selectionSummary" style="margin:10px 0 12px">0 of 0 rows selected for import.</p>
           <div class="table-wrap">
             <table>
               <thead><tr id="previewHead"></tr></thead>
@@ -243,6 +250,7 @@
   let worktypes = [];
   let datasetFields = [];
   let datasetRows = [];
+  let selectedRowIndexes = new Set();
   let importInProgress = false;
   let validationState = { ok: false, unknownHeaders: [], missingRequired: [] };
 
@@ -608,7 +616,7 @@
   }
 
   function updateRunButton() {
-    document.getElementById('runBtn').disabled = importInProgress || !accessToken || !targetWorktypeId || !datasetRows.length || !validationState.ok;
+    document.getElementById('runBtn').disabled = importInProgress || !accessToken || !targetWorktypeId || !datasetRows.length || selectedRowIndexes.size === 0 || !validationState.ok;
   }
 
   function formatDateValue(val) {
@@ -691,6 +699,7 @@
   function applyDataset(parsed, progressText) {
     datasetFields = parsed.fields;
     datasetRows = parsed.rows;
+    selectedRowIndexes = new Set(datasetRows.map((_, index) => index));
     updatePreview();
     updateStats(0, 0, datasetRows.length);
     updateProgress(0, datasetRows.length, progressText);
@@ -714,11 +723,47 @@
   function buildPreviewHead() {
     const head = document.getElementById('previewHead');
     head.innerHTML = '';
+
+    const selectTh = document.createElement('th');
+    const selectAll = document.createElement('input');
+    selectAll.type = 'checkbox';
+    selectAll.id = 'previewSelectAll';
+    selectAll.title = 'Select or clear all rows';
+    selectAll.checked = datasetRows.length > 0 && selectedRowIndexes.size === datasetRows.length;
+    selectAll.indeterminate = selectedRowIndexes.size > 0 && selectedRowIndexes.size < datasetRows.length;
+    selectAll.disabled = importInProgress || !datasetRows.length;
+    selectAll.addEventListener('change', () => {
+      if (selectAll.checked) selectAllRows();
+      else clearAllRows();
+    });
+    selectTh.appendChild(selectAll);
+    head.appendChild(selectTh);
+
     ['#', ...previewFields(), 'Status'].forEach(col => {
       const th = document.createElement('th');
       th.textContent = col;
       head.appendChild(th);
     });
+  }
+
+  function updateSelectionSummary() {
+    const count = selectedRowIndexes.size;
+    document.getElementById('selectionSummary').textContent = count + ' of ' + datasetRows.length + ' row(s) selected for import.';
+    document.getElementById('selectAllRowsBtn').disabled = importInProgress || !datasetRows.length || count === datasetRows.length;
+    document.getElementById('clearAllRowsBtn').disabled = importInProgress || !datasetRows.length || count === 0;
+    updateRunButton();
+  }
+
+  function selectAllRows() {
+    if (importInProgress) return;
+    selectedRowIndexes = new Set(datasetRows.map((_, index) => index));
+    updatePreview();
+  }
+
+  function clearAllRows() {
+    if (importInProgress) return;
+    selectedRowIndexes.clear();
+    updatePreview();
   }
 
   function updatePreview(statusMap) {
@@ -727,18 +772,41 @@
     body.innerHTML = '';
     buildPreviewHead();
     if (!datasetRows.length) {
-      body.innerHTML = '<tr><td colspan="2" class="muted">No rows available.</td></tr>';
+      body.innerHTML = '<tr><td colspan="3" class="muted">No rows available.</td></tr>';
+      updateSelectionSummary();
       return;
     }
     const fields = previewFields();
-    datasetRows.slice(0, 10).forEach((row, index) => {
+    datasetRows.forEach((row, index) => {
       const tr = document.createElement('tr');
+
+      const selectTd = document.createElement('td');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.className = 'row-select-checkbox';
+      checkbox.checked = selectedRowIndexes.has(index);
+      checkbox.disabled = importInProgress;
+      checkbox.setAttribute('aria-label', 'Select row ' + (index + 1) + ' for import');
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedRowIndexes.add(index);
+        else selectedRowIndexes.delete(index);
+        updatePreview(statusMap);
+      });
+      selectTd.appendChild(checkbox);
+      tr.appendChild(selectTd);
+
       const cells = [String(index + 1)];
       fields.forEach(field => cells.push(row[field] || ''));
-      cells.push(statusMap[index] || 'Ready');
-      tr.innerHTML = cells.map(value => '<td>' + escapeHtml(value) + '</td>').join('');
+      cells.push(statusMap[index] || (selectedRowIndexes.has(index) ? 'Ready' : 'Not selected'));
+      cells.forEach(value => {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      if (!selectedRowIndexes.has(index)) tr.style.opacity = '0.55';
       body.appendChild(tr);
     });
+    updateSelectionSummary();
   }
 
   function rowDisplayName(row, index) {
@@ -786,25 +854,35 @@
       showStatus('Complete sign-in, worktype selection and CSV/schema validation before running the import.', 'error');
       return;
     }
+    const rowsToImport = Array.from(selectedRowIndexes).sort((a, b) => a - b);
+    if (!rowsToImport.length) {
+      showStatus('Select at least one CSV row to import.', 'error');
+      return;
+    }
+
     importInProgress = true;
     updateRunButton();
     document.getElementById('previewBtn').disabled = true;
     document.getElementById('csvFile').disabled = true;
     document.getElementById('worktypeSelect').disabled = true;
-    showStatus('Import started for ' + datasetRows.length + ' workitem(s)...', 'info');
+    document.getElementById('selectAllRowsBtn').disabled = true;
+    document.getElementById('clearAllRowsBtn').disabled = true;
+    showStatus('Import started for ' + rowsToImport.length + ' selected workitem(s)...', 'info');
 
     let created = 0;
     let failed = 0;
     const statuses = {};
+    datasetRows.forEach((_, index) => { if (!selectedRowIndexes.has(index)) statuses[index] = 'Not selected'; });
     updateStats(created, failed, datasetRows.length);
-    updateProgress(0, datasetRows.length, 'Starting import...');
+    updateProgress(0, rowsToImport.length, 'Starting import...');
 
-    for (let i = 0; i < datasetRows.length; i++) {
+    for (let position = 0; position < rowsToImport.length; position++) {
+      const i = rowsToImport[position];
       const row = datasetRows[i];
       const name = rowDisplayName(row, i);
       statuses[i] = 'Processing';
       updatePreview(statuses);
-      updateProgress(i, datasetRows.length, 'Preparing ' + name + '...');
+      updateProgress(position, rowsToImport.length, 'Preparing ' + name + '...');
       try {
         const result = await createWorkItemFromRow(row, i);
         created++;
@@ -817,7 +895,7 @@
       }
       updateStats(created, failed, datasetRows.length);
       updatePreview(statuses);
-      updateProgress(i + 1, datasetRows.length, 'Processed ' + (i + 1) + ' of ' + datasetRows.length + ' rows.');
+      updateProgress(position + 1, rowsToImport.length, 'Processed ' + (position + 1) + ' of ' + rowsToImport.length + ' selected rows.');
       await sleep(300);
     }
 
@@ -825,9 +903,10 @@
     document.getElementById('previewBtn').disabled = false;
     document.getElementById('csvFile').disabled = false;
     document.getElementById('worktypeSelect').disabled = false;
+    updatePreview(statuses);
     updateRunButton();
-    if (failed === 0) showStatus('Import finished successfully. Created ' + created + ' workitem(s).', 'success');
-    else showStatus('Import finished with ' + created + ' created and ' + failed + ' failed.', 'warn');
+    if (failed === 0) showStatus('Import finished successfully. Created ' + created + ' selected workitem(s).', 'success');
+    else showStatus('Import finished with ' + created + ' created and ' + failed + ' failed from ' + rowsToImport.length + ' selected row(s).', 'warn');
   }
 
   async function handleCsvSelection(event) {
@@ -908,6 +987,8 @@
     });
     document.getElementById('csvFile').addEventListener('change', handleCsvSelection);
     document.getElementById('previewBtn').addEventListener('click', () => { updatePreview(); showStatus('Preview refreshed for ' + datasetRows.length + ' row(s).', 'info'); });
+    document.getElementById('selectAllRowsBtn').addEventListener('click', selectAllRows);
+    document.getElementById('clearAllRowsBtn').addEventListener('click', clearAllRows);
     document.getElementById('runBtn').addEventListener('click', runImport);
     document.getElementById('resetBtn').addEventListener('click', resetCsv);
 
