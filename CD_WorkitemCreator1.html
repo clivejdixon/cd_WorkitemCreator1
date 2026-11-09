@@ -95,14 +95,18 @@
     details.debug-panel summary { cursor: pointer; font-weight: 700; color: var(--muted); }
     #debugLog { margin-top: 12px; background: #0f1728; color: #dbe8ff; border-radius: 16px; padding: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78rem; max-height: 260px; overflow: auto; white-space: pre-wrap; line-height: 1.45; }
     .log-info { color: #a9d1ff; } .log-ok { color: #9ae6b4; } .log-warn { color: #fbd38d; } .log-error { color: #feb2b2; }
+    .hidden { display: none !important; }
+    .mode-note { padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: #f8fbff; }
+    .bulk-result-ok { color: var(--success); font-weight: 700; }
+    .bulk-result-error { color: var(--error); font-weight: 700; }
   </style>
 </head>
 <body>
   <div class="container">
     <section class="hero">
-      <div class="eyebrow">CSV automation · Any configured Genesys Cloud region</div>
-      <h1>Genesys Cloud Workitem CSV Importer</h1>
-      <p class="subtitle">Choose your Genesys Cloud region, enter an OAuth client ID, sign in, select a worktype from the organisation, validate its attributes against the CSV, then create workitems.</p>
+      <div class="eyebrow">Genesys Cloud · Workitem utility</div>
+      <h1>Genesys Cloud Workitem Utility</h1>
+      <p class="subtitle">Choose a region, sign in, select a worktype, then either import workitems from CSV or bulk-change selected workitems to a Closed status.</p>
     </section>
 
     <div id="statusBanner" class="status-banner" role="alert"></div>
@@ -156,7 +160,21 @@
         </div>
 
         <div class="card">
-          <h2><span class="step">3</span>CSV</h2>
+          <h2><span class="step">3</span>Action</h2>
+          <div class="stack">
+            <div>
+              <label for="modeSelect"><strong>What would you like to do?</strong></label>
+              <select id="modeSelect" class="field-control" style="margin-top:7px">
+                <option value="import">Import CSV</option>
+                <option value="bulkClose">Bulk status change</option>
+              </select>
+            </div>
+            <div id="modeDescription" class="mode-note tiny">Import workitems from a CSV using the selected worktype.</div>
+          </div>
+        </div>
+
+        <div class="card mode-import">
+          <h2><span class="step">4</span>CSV</h2>
           <div class="dropzone stack">
             <label for="csvFile"><strong>CSV file</strong></label>
             <input type="file" id="csvFile" accept=".csv,text/csv" />
@@ -169,13 +187,13 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card mode-import">
           <h2>CSV / schema validation</h2>
           <div id="validationSummary" class="tiny">Select a worktype to validate the CSV columns.</div>
           <div class="pill-grid" id="fieldPills" style="margin-top:12px"></div>
         </div>
 
-        <div class="card">
+        <div class="card mode-import">
           <h2>Import summary</h2>
           <div class="stats">
             <div class="stat"><div class="label">Rows loaded</div><div class="value" id="rowsLoaded">0</div></div>
@@ -187,10 +205,33 @@
             <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
           </div>
         </div>
+
+        <div class="card mode-bulk hidden">
+          <h2><span class="step">4</span>Bulk status change</h2>
+          <div class="stack">
+            <div>
+              <label for="closedStatusSelect"><strong>Closed status</strong></label>
+              <select id="closedStatusSelect" class="field-control" style="margin-top:7px" disabled>
+                <option value="">Select a worktype first</option>
+              </select>
+              <p class="tiny" id="closedStatusHelp" style="margin:7px 0 0">Closed-category statuses for the selected worktype will appear here.</p>
+            </div>
+            <div class="button-row">
+              <button id="loadWorkitemsBtn" class="btn btn-secondary" type="button" disabled>Refresh workitems</button>
+              <button id="bulkCloseBtn" class="btn btn-primary" type="button" disabled>Change selected to closed</button>
+            </div>
+            <div class="kv"><strong>Loaded</strong><span id="bulkLoadedCount">0 workitems</span></div>
+            <div class="kv"><strong>Selected</strong><span id="bulkSelectedCount">0 workitems</span></div>
+            <div class="progress-wrap">
+              <div class="tiny" id="bulkProgressText" style="margin-bottom:8px;">Select a worktype to load workitems.</div>
+              <div class="progress-bar"><div class="progress-fill" id="bulkProgressFill"></div></div>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="stack">
-        <div class="card">
+        <div class="card mode-import">
           <h2>Worktype attributes</h2>
           <p class="tiny" id="schemaHelp">After selecting a worktype, its schema attributes will appear here with CSV coverage.</p>
           <div class="table-wrap">
@@ -201,7 +242,7 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="card mode-import">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
             <h2 style="margin:0">CSV preview</h2>
             <div class="button-row">
@@ -214,6 +255,23 @@
             <table>
               <thead><tr id="previewHead"></tr></thead>
               <tbody id="previewBody"><tr><td class="muted">No preview loaded yet.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card mode-bulk hidden">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <h2 style="margin:0">Workitems</h2>
+            <div class="button-row">
+              <button id="selectAllWorkitemsBtn" class="btn btn-secondary" type="button" disabled>Select all eligible</button>
+              <button id="clearAllWorkitemsBtn" class="btn btn-ghost" type="button" disabled>Clear all</button>
+            </div>
+          </div>
+          <p class="tiny" id="bulkSelectionSummary" style="margin:10px 0 12px">Select a worktype to load its workitems.</p>
+          <div class="table-wrap">
+            <table id="bulkWorkitemsTable">
+              <thead><tr id="bulkWorkitemsHead"><th>Select</th><th>Name</th><th>Created</th><th>Current status</th><th>Result</th></tr></thead>
+              <tbody id="bulkWorkitemsBody"><tr><td colspan="5" class="muted">No workitems loaded.</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -252,6 +310,12 @@
   let datasetRows = [];
   let selectedRowIndexes = new Set();
   let importInProgress = false;
+  let appMode = 'import';
+  let worktypeStatuses = [];
+  let bulkWorkitems = [];
+  let selectedBulkWorkitemIds = new Set();
+  let bulkOperationResults = {};
+  let bulkInProgress = false;
   let validationState = { ok: false, unknownHeaders: [], missingRequired: [] };
 
   function apiBase() { return 'https://api.' + selectedRegion; }
@@ -532,6 +596,300 @@
     renderSchemaTable();
     refreshCsvSchemaValidation();
     log('Loaded schema ' + schemaId + ' with ' + Object.keys(targetSchemaProperties).length + ' attribute(s).', 'ok');
+    if (appMode === 'bulkClose') await loadBulkModeData();
+  }
+
+  function setMode(mode) {
+    appMode = mode === 'bulkClose' ? 'bulkClose' : 'import';
+    document.querySelectorAll('.mode-import').forEach(el => el.classList.toggle('hidden', appMode !== 'import'));
+    document.querySelectorAll('.mode-bulk').forEach(el => el.classList.toggle('hidden', appMode !== 'bulkClose'));
+    const description = document.getElementById('modeDescription');
+    if (description) description.textContent = appMode === 'import'
+      ? 'Import workitems from a CSV using the selected worktype.'
+      : 'Load existing workitems for the selected worktype, choose the records to update, and move them to a Closed-category status.';
+    if (appMode === 'bulkClose' && targetWorktypeId) {
+      loadBulkModeData().catch(err => {
+        showStatus('Unable to load workitems for bulk status change: ' + err.message, 'error');
+        log('Bulk load error: ' + err.message, 'error');
+      });
+    }
+  }
+
+  function statusName(statusId) {
+    const status = worktypeStatuses.find(s => s.id === statusId);
+    return status ? (status.name || status.id) : (statusId || 'Unknown');
+  }
+
+  function isClosedCategory(status) {
+    return status && String(status.category || '').toLowerCase() === 'closed';
+  }
+
+  async function fetchWorktypeStatuses() {
+    worktypeStatuses = [];
+    const select = document.getElementById('closedStatusSelect');
+    if (!targetWorktypeId) {
+      select.innerHTML = '<option value="">Select a worktype first</option>';
+      select.disabled = true;
+      return;
+    }
+    const response = await apiFetch('/api/v2/taskmanagement/worktypes/' + encodeURIComponent(targetWorktypeId) + '/statuses');
+    worktypeStatuses = extractEntities(response);
+    const closed = worktypeStatuses.filter(isClosedCategory);
+    select.innerHTML = '';
+    if (!closed.length) {
+      select.innerHTML = '<option value="">No Closed status available</option>';
+      select.disabled = true;
+      document.getElementById('closedStatusHelp').textContent = 'This worktype does not currently expose a Closed-category status.';
+    } else {
+      closed.forEach(status => {
+        const option = document.createElement('option');
+        option.value = status.id;
+        option.textContent = status.name || status.id;
+        select.appendChild(option);
+      });
+      select.disabled = bulkInProgress;
+      document.getElementById('closedStatusHelp').textContent = closed.length === 1
+        ? 'Closed status: ' + (closed[0].name || closed[0].id) + '.'
+        : closed.length + ' Closed-category statuses are available. Choose which one to apply.';
+    }
+    updateBulkControls();
+  }
+
+  async function fetchWorkitemsForSelectedType() {
+    if (!targetWorktypeId) return;
+    bulkWorkitems = [];
+    selectedBulkWorkitemIds.clear();
+    bulkOperationResults = {};
+    renderBulkWorkitems();
+    document.getElementById('bulkProgressText').textContent = 'Loading workitems...';
+    document.getElementById('bulkProgressFill').style.width = '0%';
+
+    const pageSize = 100;
+    const byId = new Map();
+    let pageNumber = 1;
+    const maxPages = 500;
+    while (pageNumber <= maxPages) {
+      const page = await apiFetch('/api/v2/taskmanagement/workitems/query', {
+        method: 'POST',
+        body: JSON.stringify({
+          pageSize,
+          pageNumber,
+          filters: [{ name: 'typeId', type: 'string', operator: 'EQ', values: [targetWorktypeId] }]
+        })
+      });
+      const entities = extractEntities(page).filter(w => w && w.id);
+      const before = byId.size;
+      entities.forEach(w => byId.set(w.id, w));
+      const added = byId.size - before;
+      const responsePageSize = Number(page.pageSize) || pageSize;
+      const responsePageNumber = Number(page.pageNumber) || pageNumber;
+      const pageCount = Number(page.pageCount || page.totalPages || 0);
+      const total = Number(page.total || page.totalCount || page.totalResults || 0);
+      log('Loaded workitem page ' + responsePageNumber + ' (' + entities.length + ' returned, ' + byId.size + ' unique total).', 'info');
+      if (!entities.length || !added) break;
+      if (total && byId.size >= total) break;
+      if (pageCount && responsePageNumber >= pageCount) break;
+      if (entities.length < responsePageSize) break;
+      pageNumber++;
+    }
+    bulkWorkitems = Array.from(byId.values()).sort((a, b) => {
+      const da = new Date(a.dateCreated || a.createdDate || 0).getTime();
+      const db = new Date(b.dateCreated || b.createdDate || 0).getTime();
+      return db - da;
+    });
+    renderBulkWorkitems();
+    document.getElementById('bulkProgressText').textContent = 'Loaded ' + bulkWorkitems.length + ' workitem(s).';
+    document.getElementById('bulkProgressFill').style.width = bulkWorkitems.length ? '100%' : '0%';
+    log('Loaded ' + bulkWorkitems.length + ' workitem(s) for worktype ' + targetWorktypeId + '.', 'ok');
+  }
+
+  async function loadBulkModeData() {
+    if (!accessToken || !targetWorktypeId || bulkInProgress) return;
+    document.getElementById('loadWorkitemsBtn').disabled = true;
+    showStatus('Loading statuses and workitems for bulk status change...', 'info');
+    await fetchWorktypeStatuses();
+    await fetchWorkitemsForSelectedType();
+    updateBulkControls();
+    showStatus('Bulk status-change view is ready.', 'success');
+  }
+
+  function workitemStatusId(item) {
+    return item.statusId || (item.status && item.status.id) || '';
+  }
+
+  function workitemStatusCategory(item) {
+    const direct = item.statusCategory || (item.status && item.status.category) || '';
+    if (direct) return direct;
+    const status = worktypeStatuses.find(s => s.id === workitemStatusId(item));
+    return status ? status.category : '';
+  }
+
+  function workitemStatusDisplay(item) {
+    const id = workitemStatusId(item);
+    const status = worktypeStatuses.find(s => s.id === id);
+    const name = status ? (status.name || id) : ((item.status && item.status.name) || id || 'Unknown');
+    const category = workitemStatusCategory(item);
+    return category ? name + ' (' + category + ')' : name;
+  }
+
+  function workitemCreatedDisplay(item) {
+    const value = item.dateCreated || item.createdDate || item.creationDate || '';
+    if (!value) return '';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+  }
+
+  function customAttributeNamesForBulk() {
+    const found = new Set();
+    bulkWorkitems.forEach(item => {
+      const custom = item.customFields || item.customAttributes || {};
+      Object.keys(custom || {}).forEach(k => found.add(k));
+    });
+    const schemaOrder = Object.keys(targetSchemaProperties || {}).filter(k => found.has(k));
+    const extras = Array.from(found).filter(k => !schemaOrder.includes(k)).sort();
+    return schemaOrder.concat(extras);
+  }
+
+  function bulkItemEligible(item) {
+    return String(workitemStatusCategory(item) || '').toLowerCase() !== 'closed';
+  }
+
+  function renderBulkWorkitems() {
+    const head = document.getElementById('bulkWorkitemsHead');
+    const body = document.getElementById('bulkWorkitemsBody');
+    if (!head || !body) return;
+    const attrs = customAttributeNamesForBulk();
+    head.innerHTML = '';
+    ['Select', 'Name', 'Created', 'Current status', ...attrs, 'Result'].forEach(col => {
+      const th = document.createElement('th');
+      th.textContent = col;
+      head.appendChild(th);
+    });
+    body.innerHTML = '';
+    if (!bulkWorkitems.length) {
+      body.innerHTML = '<tr><td colspan="' + (5 + attrs.length) + '" class="muted">No workitems loaded.</td></tr>';
+      updateBulkControls();
+      return;
+    }
+    bulkWorkitems.forEach(item => {
+      const tr = document.createElement('tr');
+      const eligible = bulkItemEligible(item);
+      const selectTd = document.createElement('td');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = selectedBulkWorkitemIds.has(item.id);
+      checkbox.disabled = bulkInProgress || !eligible;
+      checkbox.title = eligible ? 'Select this workitem' : 'This workitem is already in a Closed status';
+      checkbox.addEventListener('change', () => {
+        if (checkbox.checked) selectedBulkWorkitemIds.add(item.id);
+        else selectedBulkWorkitemIds.delete(item.id);
+        updateBulkControls();
+      });
+      selectTd.appendChild(checkbox);
+      tr.appendChild(selectTd);
+
+      const custom = item.customFields || item.customAttributes || {};
+      const values = [item.name || item.id, workitemCreatedDisplay(item), workitemStatusDisplay(item)];
+      attrs.forEach(attr => {
+        const v = custom ? custom[attr] : '';
+        values.push(v == null ? '' : (typeof v === 'object' ? JSON.stringify(v) : String(v)));
+      });
+      values.forEach(value => {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.appendChild(td);
+      });
+      const resultTd = document.createElement('td');
+      const result = bulkOperationResults[item.id] || '';
+      resultTd.textContent = result;
+      if (result.startsWith('Updated')) resultTd.className = 'bulk-result-ok';
+      if (result.startsWith('Failed')) resultTd.className = 'bulk-result-error';
+      tr.appendChild(resultTd);
+      if (!eligible) tr.style.opacity = '0.6';
+      body.appendChild(tr);
+    });
+    updateBulkControls();
+  }
+
+  function updateBulkControls() {
+    const eligible = bulkWorkitems.filter(bulkItemEligible);
+    const selectedCount = Array.from(selectedBulkWorkitemIds).filter(id => eligible.some(w => w.id === id)).length;
+    document.getElementById('bulkLoadedCount').textContent = bulkWorkitems.length + ' workitem(s)';
+    document.getElementById('bulkSelectedCount').textContent = selectedCount + ' workitem(s)';
+    document.getElementById('bulkSelectionSummary').textContent = selectedCount + ' selected from ' + eligible.length + ' eligible workitem(s); ' + (bulkWorkitems.length - eligible.length) + ' already Closed.';
+    document.getElementById('selectAllWorkitemsBtn').disabled = bulkInProgress || !eligible.length || selectedCount === eligible.length;
+    document.getElementById('clearAllWorkitemsBtn').disabled = bulkInProgress || selectedCount === 0;
+    document.getElementById('loadWorkitemsBtn').disabled = bulkInProgress || !accessToken || !targetWorktypeId;
+    const closedStatusId = document.getElementById('closedStatusSelect').value;
+    document.getElementById('closedStatusSelect').disabled = bulkInProgress || !worktypeStatuses.some(isClosedCategory);
+    document.getElementById('bulkCloseBtn').disabled = bulkInProgress || !accessToken || !targetWorktypeId || !closedStatusId || selectedCount === 0;
+  }
+
+  function selectAllBulkWorkitems() {
+    if (bulkInProgress) return;
+    bulkWorkitems.filter(bulkItemEligible).forEach(item => selectedBulkWorkitemIds.add(item.id));
+    renderBulkWorkitems();
+  }
+
+  function clearAllBulkWorkitems() {
+    if (bulkInProgress) return;
+    selectedBulkWorkitemIds.clear();
+    renderBulkWorkitems();
+  }
+
+  async function runBulkClose() {
+    if (bulkInProgress) return;
+    const closedStatusId = document.getElementById('closedStatusSelect').value;
+    const selectedItems = bulkWorkitems.filter(item => selectedBulkWorkitemIds.has(item.id) && bulkItemEligible(item));
+    if (!closedStatusId || !selectedItems.length) {
+      showStatus('Choose a Closed status and select at least one eligible workitem.', 'error');
+      return;
+    }
+    const closedName = statusName(closedStatusId);
+    const confirmed = window.confirm('Change ' + selectedItems.length + ' selected workitem(s) to the Closed status "' + closedName + '"?');
+    if (!confirmed) return;
+
+    bulkInProgress = true;
+    bulkOperationResults = {};
+    updateBulkControls();
+    renderBulkWorkitems();
+    showStatus('Changing ' + selectedItems.length + ' selected workitem(s) to ' + closedName + '...', 'info');
+    let updated = 0;
+    let failed = 0;
+    for (let i = 0; i < selectedItems.length; i++) {
+      const item = selectedItems[i];
+      document.getElementById('bulkProgressText').textContent = 'Updating ' + (i + 1) + ' of ' + selectedItems.length + ': ' + (item.name || item.id);
+      document.getElementById('bulkProgressFill').style.width = ((i / selectedItems.length) * 100).toFixed(1) + '%';
+      try {
+        await apiFetch('/api/v2/taskmanagement/workitems/' + encodeURIComponent(item.id), {
+          method: 'PATCH',
+          body: JSON.stringify({ statusId: closedStatusId })
+        });
+        updated++;
+        item.statusId = closedStatusId;
+        item.statusCategory = 'Closed';
+        if (item.status && typeof item.status === 'object') {
+          item.status.id = closedStatusId;
+          item.status.name = closedName;
+          item.status.category = 'Closed';
+        }
+        selectedBulkWorkitemIds.delete(item.id);
+        bulkOperationResults[item.id] = 'Updated';
+        log('Changed workitem ' + item.id + ' to status ' + closedName + '.', 'ok');
+      } catch (err) {
+        failed++;
+        bulkOperationResults[item.id] = 'Failed · ' + err.message;
+        log('Failed to update workitem ' + item.id + ': ' + err.message, 'error');
+      }
+      renderBulkWorkitems();
+      document.getElementById('bulkProgressFill').style.width = (((i + 1) / selectedItems.length) * 100).toFixed(1) + '%';
+      await sleep(200);
+    }
+    bulkInProgress = false;
+    document.getElementById('bulkProgressText').textContent = 'Finished: ' + updated + ' updated, ' + failed + ' failed.';
+    updateBulkControls();
+    if (failed === 0) showStatus('Bulk status change complete. Updated ' + updated + ' workitem(s).', 'success');
+    else showStatus('Bulk status change finished with ' + updated + ' updated and ' + failed + ' failed.', 'warn');
   }
 
   function schemaType(field) {
@@ -932,6 +1290,10 @@
     targetSchemaProperties = {};
     targetSchemaRequired = [];
     worktypes = [];
+    worktypeStatuses = [];
+    bulkWorkitems = [];
+    selectedBulkWorkitemIds.clear();
+    bulkOperationResults = {};
     validationState = { ok: false, unknownHeaders: [], missingRequired: [] };
     sessionStorage.removeItem('gc_access_token');
     setConnectionLocked(false);
@@ -946,6 +1308,9 @@
     document.getElementById('schemaLabel').textContent = 'Not loaded';
     renderSchemaTable();
     refreshCsvSchemaValidation();
+    renderBulkWorkitems();
+    const closedSelect = document.getElementById('closedStatusSelect');
+    if (closedSelect) { closedSelect.innerHTML = '<option value="">Select a worktype first</option>'; closedSelect.disabled = true; }
   }
 
   async function initialiseAuthenticatedSession() {
@@ -960,6 +1325,7 @@
     log('App initialising...', 'info');
     restoreConnectionSettings();
     loadEmbeddedDataset();
+    setMode(document.getElementById('modeSelect').value);
 
     document.getElementById('signInBtn').addEventListener('click', async () => {
       setAuthState('Redirecting to Genesys Cloud login...');
@@ -972,6 +1338,12 @@
     document.getElementById('worktypeFilter').addEventListener('input', () => {
       renderWorktypes();
     });
+    document.getElementById('modeSelect').addEventListener('change', event => setMode(event.target.value));
+    document.getElementById('closedStatusSelect').addEventListener('change', updateBulkControls);
+    document.getElementById('loadWorkitemsBtn').addEventListener('click', () => loadBulkModeData().catch(err => { showStatus('Unable to refresh workitems: ' + err.message, 'error'); log('Bulk refresh error: ' + err.message, 'error'); }));
+    document.getElementById('selectAllWorkitemsBtn').addEventListener('click', selectAllBulkWorkitems);
+    document.getElementById('clearAllWorkitemsBtn').addEventListener('click', clearAllBulkWorkitems);
+    document.getElementById('bulkCloseBtn').addEventListener('click', runBulkClose);
     document.getElementById('worktypeSelect').addEventListener('change', async () => {
       try { await fetchSelectedWorktypeSchema(); }
       catch (err) {
