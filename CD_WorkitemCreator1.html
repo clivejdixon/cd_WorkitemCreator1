@@ -316,6 +316,7 @@
   let selectedBulkWorkitemIds = new Set();
   let bulkOperationResults = {};
   let bulkInProgress = false;
+  let bulkClosedExcludedCount = 0;
   let validationState = { ok: false, unknownHeaders: [], missingRequired: [] };
 
   function apiBase() { return 'https://api.' + selectedRegion; }
@@ -658,49 +659,83 @@
   async function fetchWorkitemsForSelectedType() {
     if (!targetWorktypeId) return;
     bulkWorkitems = [];
+    bulkClosedExcludedCount = 0;
     selectedBulkWorkitemIds.clear();
     bulkOperationResults = {};
     renderBulkWorkitems();
-    document.getElementById('bulkProgressText').textContent = 'Loading workitems...';
+    document.getElementById('bulkProgressText').textContent = 'Loading non-closed workitems...';
     document.getElementById('bulkProgressFill').style.width = '0%';
 
+    // The synchronous workitem query is cursor-paged. It returns an `after`
+    // cursor rather than pageNumber/pageCount metadata. Send that cursor back
+    // on the next request until no further cursor is returned.
     const pageSize = 100;
     const byId = new Map();
-    let pageNumber = 1;
-    const maxPages = 500;
-    while (pageNumber <= maxPages) {
+    let after = '';
+    let requestNumber = 1;
+    const maxRequests = 1000;
+
+    while (requestNumber <= maxRequests) {
+      const requestBody = {
+        pageSize,
+        filters: [{ name: 'typeId', type: 'string', operator: 'EQ', values: [targetWorktypeId] }]
+      };
+      if (after) requestBody.after = after;
+
       const page = await apiFetch('/api/v2/taskmanagement/workitems/query', {
         method: 'POST',
-        body: JSON.stringify({
-          pageSize,
-          pageNumber,
-          filters: [{ name: 'typeId', type: 'string', operator: 'EQ', values: [targetWorktypeId] }]
-        })
+        body: JSON.stringify(requestBody)
       });
+
       const entities = extractEntities(page).filter(w => w && w.id);
-      const before = byId.size;
-      entities.forEach(w => byId.set(w.id, w));
-      const added = byId.size - before;
-      const responsePageSize = Number(page.pageSize) || pageSize;
-      const responsePageNumber = Number(page.pageNumber) || pageNumber;
-      const pageCount = Number(page.pageCount || page.totalPages || 0);
-      const total = Number(page.total || page.totalCount || page.totalResults || 0);
-      log('Loaded workitem page ' + responsePageNumber + ' (' + entities.length + ' returned, ' + byId.size + ' unique total).', 'info');
-      if (!entities.length || !added) break;
-      if (total && byId.size >= total) break;
-      if (pageCount && responsePageNumber >= pageCount) break;
-      if (entities.length < responsePageSize) break;
-      pageNumber++;
+      let addedEligible = 0;
+      let excludedClosedThisPage = 0;
+
+      entities.forEach(item => {
+        if (bulkItemEligible(item)) {
+          if (!byId.has(item.id)) addedEligible++;
+          byId.set(item.id, item);
+        } else {
+          excludedClosedThisPage++;
+        }
+      });
+      bulkClosedExcludedCount += excludedClosedThisPage;
+
+      log(
+        'Loaded workitem batch ' + requestNumber +
+        ' (' + entities.length + ' returned, ' + addedEligible + ' non-closed added, ' +
+        excludedClosedThisPage + ' Closed excluded, ' + byId.size + ' displayed total).',
+        'info'
+      );
+
+      const nextAfter = page && page.after ? String(page.after) : '';
+      if (!entities.length || !nextAfter || nextAfter === after) break;
+      after = nextAfter;
+      requestNumber++;
     }
+
+    if (requestNumber > maxRequests) {
+      log('Stopped workitem loading after ' + maxRequests + ' cursor requests as a safety limit.', 'warn');
+    }
+
     bulkWorkitems = Array.from(byId.values()).sort((a, b) => {
       const da = new Date(a.dateCreated || a.createdDate || 0).getTime();
       const db = new Date(b.dateCreated || b.createdDate || 0).getTime();
       return db - da;
     });
+
     renderBulkWorkitems();
-    document.getElementById('bulkProgressText').textContent = 'Loaded ' + bulkWorkitems.length + ' workitem(s).';
-    document.getElementById('bulkProgressFill').style.width = bulkWorkitems.length ? '100%' : '0%';
-    log('Loaded ' + bulkWorkitems.length + ' workitem(s) for worktype ' + targetWorktypeId + '.', 'ok');
+    const excludedText = bulkClosedExcludedCount
+      ? ' ' + bulkClosedExcludedCount + ' already Closed workitem(s) were excluded.'
+      : '';
+    document.getElementById('bulkProgressText').textContent =
+      'Loaded ' + bulkWorkitems.length + ' non-closed workitem(s).' + excludedText;
+    document.getElementById('bulkProgressFill').style.width = '100%';
+    log(
+      'Loaded ' + bulkWorkitems.length + ' non-closed workitem(s) for worktype ' + targetWorktypeId +
+      '; excluded ' + bulkClosedExcludedCount + ' already Closed workitem(s).',
+      'ok'
+    );
   }
 
   async function loadBulkModeData() {
@@ -812,11 +847,13 @@
   }
 
   function updateBulkControls() {
+    // Closed-category workitems are filtered out before rendering, so every
+    // workitem in bulkWorkitems is eligible for selection.
     const eligible = bulkWorkitems.filter(bulkItemEligible);
     const selectedCount = Array.from(selectedBulkWorkitemIds).filter(id => eligible.some(w => w.id === id)).length;
-    document.getElementById('bulkLoadedCount').textContent = bulkWorkitems.length + ' workitem(s)';
+    document.getElementById('bulkLoadedCount').textContent = bulkWorkitems.length + ' non-closed workitem(s)';
     document.getElementById('bulkSelectedCount').textContent = selectedCount + ' workitem(s)';
-    document.getElementById('bulkSelectionSummary').textContent = selectedCount + ' selected from ' + eligible.length + ' eligible workitem(s); ' + (bulkWorkitems.length - eligible.length) + ' already Closed.';
+    document.getElementById('bulkSelectionSummary').textContent = selectedCount + ' selected from ' + eligible.length + ' displayed workitem(s)' + (bulkClosedExcludedCount ? '; ' + bulkClosedExcludedCount + ' already Closed excluded.' : '.');
     document.getElementById('selectAllWorkitemsBtn').disabled = bulkInProgress || !eligible.length || selectedCount === eligible.length;
     document.getElementById('clearAllWorkitemsBtn').disabled = bulkInProgress || selectedCount === 0;
     document.getElementById('loadWorkitemsBtn').disabled = bulkInProgress || !accessToken || !targetWorktypeId;
